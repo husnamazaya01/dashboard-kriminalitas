@@ -2,9 +2,9 @@
 import streamlit as st
 import pandas as pd
 import plotly.express as px
+from io import BytesIO
 from supabase import create_client
 
-# Konfigurasi halaman
 st.set_page_config(
     page_title="Dashboard Kriminalitas Indonesia",
     page_icon="📊",
@@ -22,50 +22,102 @@ def koneksi_supabase():
         st.secrets["SUPABASE_KEY"]
     )
 
-# Membaca CSV dari Supabase Storage
+# Membaca data CSV
 @st.cache_data
 def baca_csv(nama_file):
     supabase = koneksi_supabase()
-
     data = supabase.storage.from_(
         "kriminalitas-data-lake"
     ).download(f"analytics/{nama_file}")
 
-    from io import BytesIO
     return pd.read_csv(BytesIO(data))
 
-# Memuat data
+# Memuat seluruh agregasi
 try:
     df_tahun = baca_csv("agg_tahun.csv")
     df_kategori = baca_csv("agg_kategori.csv")
     df_lokasi = baca_csv("agg_lokasi.csv")
     df_bulanan = baca_csv("agg_bulanan.csv")
     df_media = baca_csv("agg_media.csv")
+    df_kabupaten = baca_csv("agg_kabupaten.csv")
 
 except Exception as e:
     st.error(f"Gagal mengambil data dari Supabase: {e}")
     st.stop()
 
+# Menyesuaikan kolom hasil agregasi Spark
+def siapkan_data(df):
+    df = df.copy()
+    if "count" in df.columns:
+        df = df.rename(columns={"count": "total_berita"})
+    return df
+
+df_tahun = siapkan_data(df_tahun)
+df_kategori = siapkan_data(df_kategori)
+df_lokasi = siapkan_data(df_lokasi)
+df_bulanan = siapkan_data(df_bulanan)
+df_media = siapkan_data(df_media)
+df_kabupaten = siapkan_data(df_kabupaten)
+
+# Konversi numerik
+for data in [
+    df_tahun, df_kategori, df_lokasi,
+    df_bulanan, df_media, df_kabupaten
+]:
+    data["total_berita"] = pd.to_numeric(
+        data["total_berita"], errors="coerce"
+    ).fillna(0)
+
+# Menghapus lokasi kosong untuk analisis wilayah
+df_lokasi = df_lokasi.dropna(subset=["provinsi"])
+df_kabupaten = df_kabupaten.dropna(
+    subset=["kabupaten_kota", "provinsi"]
+)
+
 # KPI
 total_berita = int(df_tahun["total_berita"].sum())
 total_kategori = df_kategori["kategori_kriminalitas"].nunique()
-total_lokasi = df_lokasi["lokasi"].nunique()
+total_provinsi = df_lokasi["provinsi"].nunique()
+total_kabupaten = df_kabupaten["kabupaten_kota"].nunique()
 total_media = df_media["media"].nunique()
 
-col1, col2, col3, col4 = st.columns(4)
+col1, col2, col3, col4, col5 = st.columns(5)
 
 col1.metric("Total Berita", f"{total_berita:,}")
-col2.metric("Kategori Kriminalitas", total_kategori)
-col3.metric("Lokasi Terdeteksi", total_lokasi)
-col4.metric("Media", f"{total_media:,}")
+col2.metric("Kategori", total_kategori)
+col3.metric("Provinsi", total_provinsi)
+col4.metric("Kabupaten/Kota", total_kabupaten)
+col5.metric("Media", f"{total_media:,}")
 
 st.divider()
+
+# Filter tahun
+st.sidebar.header("Filter Dashboard")
+
+tahun_tersedia = sorted(
+    df_tahun["tahun"].dropna().unique().tolist()
+)
+
+tahun_pilihan = st.sidebar.multiselect(
+    "Pilih Tahun",
+    tahun_tersedia,
+    default=tahun_tersedia
+)
+
+# Filter data berdasarkan tahun
+df_tahun_filter = df_tahun[
+    df_tahun["tahun"].isin(tahun_pilihan)
+]
+
+df_bulanan_filter = df_bulanan[
+    df_bulanan["tahun"].isin(tahun_pilihan)
+]
 
 # Tren tahunan
 st.subheader("📈 Tren Pemberitaan per Tahun")
 
 fig_tahun = px.bar(
-    df_tahun,
+    df_tahun_filter,
     x="tahun",
     y="total_berita",
     text="total_berita",
@@ -80,14 +132,15 @@ st.plotly_chart(fig_tahun, use_container_width=True)
 # Tren bulanan
 st.subheader("📅 Tren Pemberitaan Bulanan")
 
-df_bulanan["periode"] = (
-    df_bulanan["tahun"].astype(str)
+df_bulanan_filter = df_bulanan_filter.copy()
+df_bulanan_filter["periode"] = (
+    df_bulanan_filter["tahun"].astype(str)
     + "-"
-    + df_bulanan["bulan"].astype(str).str.zfill(2)
+    + df_bulanan_filter["bulan"].astype(str).str.zfill(2)
 )
 
 fig_bulanan = px.line(
-    df_bulanan,
+    df_bulanan_filter,
     x="periode",
     y="total_berita",
     color="tahun",
@@ -101,6 +154,8 @@ fig_bulanan = px.line(
 
 st.plotly_chart(fig_bulanan, use_container_width=True)
 
+st.divider()
+
 # Kategori kriminalitas
 st.subheader("🚨 Pemberitaan Berdasarkan Kategori")
 
@@ -113,26 +168,88 @@ fig_kategori = px.pie(
 
 st.plotly_chart(fig_kategori, use_container_width=True)
 
-# Lokasi teratas
-st.subheader("📍 10 Lokasi dengan Pemberitaan Terbanyak")
+# Provinsi
+st.subheader("📍 Pemberitaan Berdasarkan Provinsi")
 
-top_lokasi = df_lokasi.nlargest(10, "total_berita")
+top_n_provinsi = st.slider(
+    "Jumlah provinsi yang ditampilkan",
+    min_value=5,
+    max_value=max(5, min(38, len(df_lokasi))),
+    value=min(10, len(df_lokasi))
+)
 
-fig_lokasi = px.bar(
-    top_lokasi.sort_values("total_berita"),
+top_provinsi = df_lokasi.nlargest(
+    top_n_provinsi, "total_berita"
+)
+
+fig_provinsi = px.bar(
+    top_provinsi.sort_values("total_berita"),
     x="total_berita",
-    y="lokasi",
+    y="provinsi",
     orientation="h",
     labels={
-        "lokasi": "Lokasi",
+        "provinsi": "Provinsi",
         "total_berita": "Jumlah Berita"
     }
 )
 
-st.plotly_chart(fig_lokasi, use_container_width=True)
+st.plotly_chart(fig_provinsi, use_container_width=True)
+
+# Kabupaten/kota
+st.subheader("🏙️ Pemberitaan Berdasarkan Kabupaten/Kota")
+
+pilih_provinsi = st.selectbox(
+    "Pilih Provinsi",
+    ["Semua Provinsi"] +
+    sorted(df_kabupaten["provinsi"].dropna().unique().tolist())
+)
+
+if pilih_provinsi == "Semua Provinsi":
+    data_kabupaten = df_kabupaten.copy()
+else:
+    data_kabupaten = df_kabupaten[
+        df_kabupaten["provinsi"] == pilih_provinsi
+    ].copy()
+
+top_n_kabupaten = st.slider(
+    "Jumlah kabupaten/kota yang ditampilkan",
+    min_value=5,
+    max_value=max(5, min(30, len(data_kabupaten))),
+    value=min(10, len(data_kabupaten))
+)
+
+top_kabupaten = data_kabupaten.nlargest(
+    top_n_kabupaten, "total_berita"
+)
+
+fig_kabupaten = px.bar(
+    top_kabupaten.sort_values("total_berita"),
+    x="total_berita",
+    y="kabupaten_kota",
+    orientation="h",
+    color="provinsi",
+    hover_data=["kode_wilayah"],
+    labels={
+        "kabupaten_kota": "Kabupaten/Kota",
+        "total_berita": "Jumlah Berita",
+        "provinsi": "Provinsi"
+    }
+)
+
+st.plotly_chart(fig_kabupaten, use_container_width=True)
+
+# Tabel kabupaten/kota
+with st.expander("Lihat seluruh data kabupaten/kota"):
+    st.dataframe(
+        data_kabupaten.sort_values(
+            "total_berita", ascending=False
+        ),
+        use_container_width=True,
+        hide_index=True
+    )
 
 # Media teratas
-st.subheader("📰 10 Media dengan Pemberitaan Terbanyak")
+st.subheader("📰 Media dengan Pemberitaan Terbanyak")
 
 top_media = df_media.nlargest(10, "total_berita")
 
