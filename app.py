@@ -1,4 +1,3 @@
-
 import streamlit as st
 import pandas as pd
 import plotly.express as px
@@ -129,28 +128,46 @@ fig_tahun = px.bar(
 
 st.plotly_chart(fig_tahun, use_container_width=True)
 
-# Tren bulanan
+# Tren bulanan (grafik tumpang tindih per tahun)
 st.subheader("📅 Tren Pemberitaan Bulanan")
 
 df_bulanan_filter = df_bulanan_filter.copy()
-df_bulanan_filter["periode"] = (
-    df_bulanan_filter["tahun"].astype(str)
-    + "-"
-    + df_bulanan_filter["bulan"].astype(str).str.zfill(2)
+
+# Pastikan bulan numerik, lalu urutkan
+df_bulanan_filter["bulan"] = pd.to_numeric(
+    df_bulanan_filter["bulan"], errors="coerce"
 )
+df_bulanan_filter = df_bulanan_filter.dropna(subset=["bulan"])
+df_bulanan_filter = df_bulanan_filter.sort_values(["tahun", "bulan"])
+
+# Tahun dijadikan string agar warna garis diskrit
+df_bulanan_filter["tahun"] = df_bulanan_filter["tahun"].astype(str)
+
+nama_bulan = [
+    "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+    "Jul", "Agu", "Sep", "Okt", "Nov", "Des"
+]
 
 fig_bulanan = px.line(
     df_bulanan_filter,
-    x="periode",
+    x="bulan",
     y="total_berita",
     color="tahun",
     markers=True,
     labels={
-        "periode": "Periode",
+        "bulan": "Bulan",
         "total_berita": "Jumlah Berita",
         "tahun": "Tahun"
     }
 )
+
+fig_bulanan.update_xaxes(
+    tickmode="array",
+    tickvals=list(range(1, 13)),
+    ticktext=nama_bulan
+)
+
+fig_bulanan.update_layout(hovermode="x unified")
 
 st.plotly_chart(fig_bulanan, use_container_width=True)
 
