@@ -13,9 +13,6 @@ st.set_page_config(
     layout="wide"
 )
 
-st.title("📊 Dashboard Big Data Kriminalitas Indonesia")
-st.caption("Analisis tren pemberitaan kriminalitas Indonesia 2022–2026")
-
 NAMA_BULAN = [
     "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
     "Jul", "Agu", "Sep", "Okt", "Nov", "Des"
@@ -25,7 +22,58 @@ NAMA_BULAN_PANJANG = [
     "Juli", "Agustus", "September", "Oktober", "November", "Desember"
 ]
 
-# Koordinat pusat provinsi (lat, lon)
+SKEMA_WARNA = {
+    "🔥 Hangat": ("YlOrRd", px.colors.qualitative.Bold),
+    "🌊 Laut": ("Blues", px.colors.qualitative.Safe),
+    "🌈 Pelangi": ("Turbo", px.colors.qualitative.Vivid),
+    "🌿 Hijau": ("Viridis", px.colors.qualitative.Set2),
+}
+
+# =========================
+# CSS
+# =========================
+st.markdown(
+    """
+<style>
+.hero {
+    background: linear-gradient(120deg, #1e3c72 0%, #2a5298 55%, #b83b5e 100%);
+    padding: 28px 32px;
+    border-radius: 18px;
+    color: white;
+    margin-bottom: 18px;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.25);
+}
+.hero h1 { margin: 0; font-size: 2rem; color: white; }
+.hero p { margin: 6px 0 14px 0; opacity: 0.9; }
+.chip {
+    display: inline-block;
+    background: rgba(255,255,255,0.18);
+    border: 1px solid rgba(255,255,255,0.35);
+    padding: 4px 12px;
+    border-radius: 999px;
+    margin-right: 8px;
+    font-size: 0.85rem;
+}
+[data-testid="stMetric"] {
+    background: rgba(128,128,128,0.08);
+    border: 1px solid rgba(128,128,128,0.25);
+    padding: 14px 16px;
+    border-radius: 14px;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+[data-testid="stMetric"]:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 6px 18px rgba(0,0,0,0.25);
+}
+button[data-baseweb="tab"] { font-size: 1rem; }
+</style>
+""",
+    unsafe_allow_html=True
+)
+
+# =========================
+# DATA PROVINSI UNTUK PETA
+# =========================
 KOORDINAT_PROVINSI = {
     "Aceh": (4.70, 96.75),
     "Sumatera Utara": (2.19, 99.38),
@@ -109,11 +157,9 @@ def angka(n):
     return f"{int(round(n)):,}".replace(",", ".")
 
 
-def kotak_interpretasi(teks):
-    st.info(f"📝 **Interpretasi**\n\n{teks}")
-
-
-# Koneksi Supabase
+# =========================
+# KONEKSI & DATA
+# =========================
 @st.cache_resource
 def koneksi_supabase():
     return create_client(
@@ -122,8 +168,7 @@ def koneksi_supabase():
     )
 
 
-# Membaca data CSV
-@st.cache_data
+@st.cache_data(ttl=3600)
 def baca_csv(nama_file):
     supabase = koneksi_supabase()
     data = supabase.storage.from_(
@@ -133,7 +178,6 @@ def baca_csv(nama_file):
     return pd.read_csv(BytesIO(data))
 
 
-# Memuat seluruh agregasi
 try:
     df_tahun = baca_csv("agg_tahun.csv")
     df_kategori = baca_csv("agg_kategori.csv")
@@ -141,13 +185,11 @@ try:
     df_bulanan = baca_csv("agg_bulanan.csv")
     df_media = baca_csv("agg_media.csv")
     df_kabupaten = baca_csv("agg_kabupaten.csv")
-
 except Exception as e:
     st.error(f"Gagal mengambil data dari Supabase: {e}")
     st.stop()
 
 
-# Menyesuaikan kolom hasil agregasi Spark
 def siapkan_data(df):
     df = df.copy()
     if "count" in df.columns:
@@ -162,7 +204,6 @@ df_bulanan = siapkan_data(df_bulanan)
 df_media = siapkan_data(df_media)
 df_kabupaten = siapkan_data(df_kabupaten)
 
-# Konversi numerik
 for data in [
     df_tahun, df_kategori, df_lokasi,
     df_bulanan, df_media, df_kabupaten
@@ -171,7 +212,6 @@ for data in [
         data["total_berita"], errors="coerce"
     ).fillna(0)
 
-# Tahun & bulan dipastikan numerik
 df_tahun["tahun"] = pd.to_numeric(df_tahun["tahun"], errors="coerce")
 df_tahun = df_tahun.dropna(subset=["tahun"])
 df_tahun["tahun"] = df_tahun["tahun"].astype(int)
@@ -181,36 +221,68 @@ df_bulanan["bulan"] = pd.to_numeric(df_bulanan["bulan"], errors="coerce")
 df_bulanan = df_bulanan.dropna(subset=["tahun", "bulan"])
 df_bulanan["tahun"] = df_bulanan["tahun"].astype(int)
 df_bulanan["bulan"] = df_bulanan["bulan"].astype(int)
+df_bulanan = df_bulanan[df_bulanan["bulan"].between(1, 12)]
+df_bulanan = df_bulanan.groupby(
+    ["tahun", "bulan"], as_index=False
+)["total_berita"].sum()
 
-# Menghapus lokasi kosong untuk analisis wilayah
 df_lokasi = df_lokasi.dropna(subset=["provinsi"])
-df_kabupaten = df_kabupaten.dropna(
-    subset=["kabupaten_kota", "provinsi"]
+df_kabupaten = df_kabupaten.dropna(subset=["kabupaten_kota", "provinsi"])
+df_kabupaten["provinsi_baku"] = df_kabupaten["provinsi"].apply(
+    cocokkan_provinsi
 )
 
-# Pertumbuhan tahunan
 df_tahun = df_tahun.sort_values("tahun").reset_index(drop=True)
 df_tahun["pertumbuhan_pct"] = df_tahun["total_berita"].pct_change() * 100
 
-# Tahun dengan data tidak lengkap (kurang dari 12 bulan)
+# Timeline seluruh bulan
+df_ts = df_bulanan.copy()
+df_ts["periode"] = pd.to_datetime(
+    dict(year=df_ts["tahun"], month=df_ts["bulan"], day=1)
+)
+df_ts = df_ts.sort_values("periode").reset_index(drop=True)
+
 bulan_per_tahun = df_bulanan.groupby("tahun")["bulan"].nunique()
 tahun_tidak_lengkap = bulan_per_tahun[bulan_per_tahun < 12].index.tolist()
 
-# Filter tahun (sidebar)
-st.sidebar.header("Filter Dashboard")
+# =========================
+# SIDEBAR
+# =========================
+st.sidebar.header("🎛️ Filter Dashboard")
 
 tahun_tersedia = sorted(df_tahun["tahun"].unique().tolist())
+
+if "tahun_pilihan" not in st.session_state:
+    st.session_state["tahun_pilihan"] = tahun_tersedia
+
+
+def pilih_semua_tahun():
+    st.session_state["tahun_pilihan"] = tahun_tersedia
+
 
 tahun_pilihan = st.sidebar.multiselect(
     "Pilih Tahun",
     tahun_tersedia,
-    default=tahun_tersedia
+    key="tahun_pilihan"
+)
+st.sidebar.button(
+    "✅ Pilih semua tahun",
+    on_click=pilih_semua_tahun,
+    use_container_width=True
 )
 
+nama_skema = st.sidebar.selectbox("🎨 Skema warna", list(SKEMA_WARNA.keys()))
+SKALA, PALET = SKEMA_WARNA[nama_skema]
+
+tampil_interpretasi = st.sidebar.checkbox("📝 Tampilkan interpretasi", True)
+
+if st.sidebar.button("🔄 Muat ulang data", use_container_width=True):
+    st.cache_data.clear()
+    st.rerun()
+
 st.sidebar.caption(
-    "Filter tahun berlaku untuk grafik tren (tahunan, bulanan, "
-    "heatmap, musiman). Kategori, wilayah, dan media ditampilkan "
-    "untuk seluruh periode."
+    "Filter tahun berlaku untuk grafik tren. Kategori, wilayah, dan "
+    "media ditampilkan untuk seluruh periode."
 )
 
 if tahun_tidak_lengkap:
@@ -227,23 +299,100 @@ df_tahun_filter = df_tahun[df_tahun["tahun"].isin(tahun_pilihan)]
 df_bulanan_filter = df_bulanan[
     df_bulanan["tahun"].isin(tahun_pilihan)
 ].copy()
+df_ts_filter = df_ts[df_ts["tahun"].isin(tahun_pilihan)].copy()
 
-# KPI
-total_berita = int(df_tahun["total_berita"].sum())
-total_kategori = df_kategori["kategori_kriminalitas"].nunique()
-total_provinsi = df_lokasi["provinsi"].nunique()
-total_kabupaten = df_kabupaten["kabupaten_kota"].nunique()
-total_media = df_media["media"].nunique()
+# =========================
+# HELPER TAMPILAN
+# =========================
+def kotak_interpretasi(teks):
+    if tampil_interpretasi:
+        st.info(f"📝 **Interpretasi**\n\n{teks}")
 
-col1, col2, col3, col4, col5 = st.columns(5)
 
-col1.metric("Total Berita", f"{total_berita:,}")
-col2.metric("Kategori", total_kategori)
-col3.metric("Provinsi", total_provinsi)
-col4.metric("Kabupaten/Kota", total_kabupaten)
-col5.metric("Media", f"{total_media:,}")
+def tampil(fig, tinggi=None):
+    fig.update_layout(
+        margin={"l": 10, "r": 10, "t": 40, "b": 10},
+        hoverlabel={"font_size": 13},
+        legend={"orientation": "h", "y": 1.12, "x": 0}
+    )
+    if tinggi:
+        fig.update_layout(height=tinggi)
+    st.plotly_chart(fig, use_container_width=True)
 
-st.divider()
+
+def tabel_progres(df, kolom_angka="total_berita", label="Jumlah Berita"):
+    df = df.copy()
+    df[kolom_angka] = df[kolom_angka].astype(int)
+    st.dataframe(
+        df,
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            kolom_angka: st.column_config.ProgressColumn(
+                label,
+                format="%d",
+                min_value=0,
+                max_value=max(1, int(df[kolom_angka].max()))
+                if len(df) else 1
+            )
+        }
+    )
+
+
+def grafik_pareto(d, kol, n=15):
+    p = d.sort_values("total_berita", ascending=False).head(n).copy()
+    p["kum"] = p["total_berita"].cumsum() / d["total_berita"].sum() * 100
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    fig.add_trace(
+        go.Bar(
+            x=p[kol], y=p["total_berita"],
+            name="Jumlah Berita", marker_color=PALET[0]
+        ),
+        secondary_y=False
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=p[kol], y=p["kum"], name="Kumulatif (%)",
+            mode="lines+markers", line={"color": PALET[1]}
+        ),
+        secondary_y=True
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=p[kol], y=[80] * len(p), name="Batas 80%",
+            mode="lines", line={"dash": "dot", "color": "gray"}
+        ),
+        secondary_y=True
+    )
+    fig.update_yaxes(title_text="Jumlah Berita", secondary_y=False)
+    fig.update_yaxes(
+        title_text="Kumulatif (%)", range=[0, 100], secondary_y=True
+    )
+    return fig
+
+
+def buat_peta(df_peta, gaya_peta, label, pusat, zoom):
+    kwargs = dict(
+        lat="lat",
+        lon="lon",
+        size="total_berita",
+        color="total_berita",
+        hover_name="provinsi_baku",
+        hover_data={"total_berita": ":,", "lat": False, "lon": False},
+        color_continuous_scale=SKALA,
+        size_max=45,
+        zoom=zoom,
+        center=pusat,
+        labels={"total_berita": "Jumlah Berita"}
+    )
+    if label:
+        kwargs["text"] = "provinsi_baku"
+    try:
+        fig = px.scatter_map(df_peta, map_style=gaya_peta, **kwargs)
+    except AttributeError:
+        fig = px.scatter_mapbox(df_peta, mapbox_style=gaya_peta, **kwargs)
+    fig.update_layout(height=560, margin={"l": 0, "r": 0, "t": 0, "b": 0})
+    return fig
 
 
 # =========================
@@ -273,9 +422,7 @@ def interpretasi_tahunan(d):
                 f"pemberitaan **{arah} {abs(perubahan):.1f}%** "
                 f"(rata-rata {cagr:+.1f}% per tahun)."
             )
-    tidak_lengkap = [
-        int(t) for t in d["tahun"] if t in tahun_tidak_lengkap
-    ]
+    tidak_lengkap = [int(t) for t in d["tahun"] if t in tahun_tidak_lengkap]
     if tidak_lengkap:
         teks += (
             f" ⚠️ Data {', '.join(str(t) for t in tidak_lengkap)} belum "
@@ -302,6 +449,28 @@ def interpretasi_growth(d):
     return teks
 
 
+def interpretasi_timeline(ts, lonjakan):
+    if ts.empty:
+        return "Data tidak tersedia."
+    terakhir = ts.iloc[-1]
+    rata = ts["total_berita"].mean()
+    arah = "di atas" if terakhir["total_berita"] >= rata else "di bawah"
+    teks = (
+        f"Bulan terakhir pada data ({NAMA_BULAN_PANJANG[int(terakhir['bulan']) - 1]} "
+        f"{int(terakhir['tahun'])}) mencatat **{angka(terakhir['total_berita'])}** "
+        f"berita, {arah} rata-rata bulanan periode ini "
+        f"({angka(rata)} berita)."
+    )
+    if not lonjakan.empty:
+        daftar = "; ".join(
+            f"**{NAMA_BULAN_PANJANG[int(r.bulan) - 1]} {int(r.tahun)}** "
+            f"(+{r.mom:.0f}%)"
+            for r in lonjakan.itertuples()
+        )
+        teks += f" Lonjakan bulan-ke-bulan terbesar (tanda ⭐): {daftar}."
+    return teks
+
+
 def interpretasi_bulanan(d):
     d = d.sort_values(["tahun", "bulan"])
     puncak = d.loc[d["total_berita"].idxmax()]
@@ -323,17 +492,23 @@ def interpretasi_bulanan(d):
             f"({angka(rata_tahun.max())}/bulan), terendah di **{t_rendah}** "
             f"({angka(rata_tahun.min())}/bulan)."
         )
-    if len(d) >= 6:
-        tiga_akhir = d["total_berita"].tail(3).mean()
-        tiga_sebelum = d["total_berita"].iloc[-6:-3].mean()
-        if tiga_sebelum > 0:
-            ubah = (tiga_akhir / tiga_sebelum - 1) * 100
-            arah = "naik" if ubah >= 0 else "turun"
-            teks += (
-                f" Dalam 3 bulan terakhir data, pemberitaan **{arah} "
-                f"{abs(ubah):.1f}%** dibanding 3 bulan sebelumnya."
-            )
     return teks
+
+
+def interpretasi_kumulatif(d):
+    maks_bulan = d.groupby("tahun")["bulan"].max()
+    m = int(maks_bulan.min())
+    sub = d[d["bulan"] == m].sort_values("total_berita", ascending=False)
+    urut = ", ".join(
+        f"**{t}** ({angka(v)})"
+        for t, v in zip(sub["tahun"], sub["total_berita"])
+    )
+    return (
+        f"Sampai bulan ke-{m} ({NAMA_BULAN_PANJANG[m - 1]}), yaitu bulan "
+        f"terakhir yang dimiliki semua tahun terpilih, total berita "
+        f"terkumpul dari yang tertinggi: {urut}. Perbandingan ini adil "
+        "karena periodenya sama."
+    )
 
 
 def interpretasi_heatmap(pv):
@@ -378,6 +553,34 @@ def interpretasi_musiman(m):
         " Pola ini sebaiknya dibaca hati-hati karena dipengaruhi tren "
         "kenaikan antar tahun."
     )
+    return teks
+
+
+def interpretasi_banding(cmp, ta, tb):
+    ok = cmp.dropna(subset=["A", "B"])
+    if ok.empty:
+        return "Tidak ada bulan yang sama-sama tersedia di kedua tahun."
+    sa, sb = ok["A"].sum(), ok["B"].sum()
+    naik = ok.loc[ok["selisih"].idxmax()]
+    turun = ok.loc[ok["selisih"].idxmin()]
+    n_naik = int((ok["selisih"] > 0).sum())
+    teks = (
+        f"Pada {len(ok)} bulan yang tersedia di kedua tahun, {tb} mencatat "
+        f"**{angka(sb)}** berita dibanding **{angka(sa)}** pada {ta}"
+    )
+    if sa > 0:
+        teks += f" (**{(sb / sa - 1) * 100:+.1f}%**)"
+    teks += (
+        f". Sebanyak {n_naik} dari {len(ok)} bulan mengalami kenaikan. "
+        f"Selisih terbesar ada di **{NAMA_BULAN_PANJANG[int(naik['bulan']) - 1]}** "
+        f"({naik['selisih']:+,.0f})."
+    )
+    if turun["selisih"] < 0:
+        teks += (
+            f" Penurunan terdalam ada di "
+            f"**{NAMA_BULAN_PANJANG[int(turun['bulan']) - 1]}** "
+            f"({turun['selisih']:+,.0f})."
+        )
     return teks
 
 
@@ -443,8 +646,10 @@ def interpretasi_kabupaten(d, nama_provinsi):
     if total == 0 or urut.empty:
         return "Data kabupaten/kota tidak tersedia."
     top = urut.iloc[0]
-    lokasi = "seluruh Indonesia" if nama_provinsi == "Semua Provinsi" \
+    lokasi = (
+        "seluruh Indonesia" if nama_provinsi == "Semua Provinsi"
         else nama_provinsi
+    )
     teks = (
         f"Di {lokasi}, **{top['kabupaten_kota']}** ({top['provinsi']}) "
         f"paling banyak diberitakan dengan {angka(top['total_berita'])} "
@@ -473,61 +678,67 @@ def interpretasi_media(d_all):
     )
 
 
-def buat_peta(df_peta):
-    ukuran_maks = 45
-    try:
-        fig = px.scatter_map(
-            df_peta,
-            lat="lat",
-            lon="lon",
-            size="total_berita",
-            color="total_berita",
-            hover_name="provinsi_baku",
-            hover_data={"total_berita": ":,", "lat": False, "lon": False},
-            color_continuous_scale="YlOrRd",
-            size_max=ukuran_maks,
-            zoom=3.3,
-            center={"lat": -2.5, "lon": 118},
-            map_style="carto-darkmatter",
-            labels={"total_berita": "Jumlah Berita"}
-        )
-    except AttributeError:
-        fig = px.scatter_mapbox(
-            df_peta,
-            lat="lat",
-            lon="lon",
-            size="total_berita",
-            color="total_berita",
-            hover_name="provinsi_baku",
-            hover_data={"total_berita": ":,", "lat": False, "lon": False},
-            color_continuous_scale="YlOrRd",
-            size_max=ukuran_maks,
-            zoom=3.3,
-            center={"lat": -2.5, "lon": 118},
-            mapbox_style="carto-darkmatter",
-            labels={"total_berita": "Jumlah Berita"}
-        )
-    fig.update_layout(
-        height=550,
-        margin={"l": 0, "r": 0, "t": 0, "b": 0}
-    )
-    return fig
+# =========================
+# HERO + KPI
+# =========================
+total_berita = int(df_tahun["total_berita"].sum())
+total_kategori = df_kategori["kategori_kriminalitas"].nunique()
+total_provinsi = df_lokasi["provinsi"].nunique()
+total_kabupaten = df_kabupaten["kabupaten_kota"].nunique()
+total_media = df_media["media"].nunique()
 
+periode_awal = df_ts.iloc[0]["periode"]
+periode_akhir = df_ts.iloc[-1]["periode"]
 
-# Tab
-tab_ringkasan, tab_tren, tab_kategori, tab_wilayah, tab_media = st.tabs([
-    "💡 Ringkasan & Insight",
+st.markdown(
+    f"""
+<div class="hero">
+  <h1>📊 Dashboard Big Data Kriminalitas Indonesia</h1>
+  <p>Analisis tren pemberitaan kriminalitas lokal Indonesia
+  {int(df_tahun['tahun'].min())}–{int(df_tahun['tahun'].max())}</p>
+  <span class="chip">📰 {angka(total_berita)} berita</span>
+  <span class="chip">🗞️ {angka(total_media)} media</span>
+  <span class="chip">🗓️ {NAMA_BULAN[periode_awal.month - 1]} {periode_awal.year}
+  – {NAMA_BULAN[periode_akhir.month - 1]} {periode_akhir.year}</span>
+</div>
+""",
+    unsafe_allow_html=True
+)
+
+col1, col2, col3, col4, col5 = st.columns(5)
+col1.metric("Total Berita", angka(total_berita))
+col2.metric("Kategori", total_kategori)
+col3.metric("Provinsi", total_provinsi)
+col4.metric("Kabupaten/Kota", angka(total_kabupaten))
+col5.metric("Media", angka(total_media))
+
+st.write("")
+
+tab_ringkasan, tab_tren, tab_banding, tab_kategori, tab_wilayah, tab_media = st.tabs([
+    "💡 Ringkasan",
     "📈 Tren Waktu",
+    "⚖️ Bandingkan Tahun",
     "🚨 Kategori",
     "📍 Wilayah & Peta",
     "📰 Media"
 ])
 
 # =========================
-# TAB 1: RINGKASAN & INSIGHT
+# TAB 1: RINGKASAN
 # =========================
 with tab_ringkasan:
-    st.subheader("💡 Insight Otomatis")
+    st.subheader("💡 Ringkasan Cepat")
+
+    fig_spark = px.area(
+        df_ts,
+        x="periode",
+        y="total_berita",
+        color_discrete_sequence=[PALET[0]],
+        labels={"periode": "Periode", "total_berita": "Jumlah Berita"}
+    )
+    fig_spark.update_layout(height=230, hovermode="x unified")
+    tampil(fig_spark)
+    st.caption("Seluruh periode data, tidak terpengaruh filter tahun.")
 
     baris_puncak = df_tahun.loc[df_tahun["total_berita"].idxmax()]
     baris_akhir = df_tahun.iloc[-1]
@@ -544,37 +755,45 @@ with tab_ringkasan:
 
     i1, i2, i3 = st.columns(3)
     i1.metric(
-        "Tahun Puncak",
+        "🏆 Tahun Puncak",
         int(baris_puncak["tahun"]),
         f"{int(baris_puncak['total_berita']):,} berita",
         delta_color="off"
     )
-
     if pd.notna(baris_akhir["pertumbuhan_pct"]):
         i2.metric(
-            f"Pertumbuhan {int(baris_akhir['tahun'])} vs tahun sebelumnya",
-            f"{baris_akhir['pertumbuhan_pct']:+.1f}%"
+            f"🚀 Pertumbuhan {int(baris_akhir['tahun'])}",
+            f"{baris_akhir['pertumbuhan_pct']:+.1f}%",
+            "vs tahun sebelumnya",
+            delta_color="off"
         )
     else:
-        i2.metric("Pertumbuhan Tahun Terakhir", "-")
+        i2.metric("🚀 Pertumbuhan Tahun Terakhir", "-")
+    i3.metric("📆 Bulan Rata-rata Tertinggi", NAMA_BULAN[bulan_puncak - 1])
 
-    i3.metric(
-        "Bulan Rata-rata Tertinggi",
-        NAMA_BULAN[bulan_puncak - 1]
-    )
-
-    st.markdown(
-        f"""
-- Kategori paling banyak diberitakan adalah **{kat_top['kategori_kriminalitas']}**
-  ({kat_top['total_berita'] / total_kat:.1%} dari seluruh berita).
-- Provinsi dengan pemberitaan terbanyak adalah **{prov_top['provinsi']}**
-  ({prov_top['total_berita'] / total_prov:.1%} dari berita yang terlokasi).
-- Media dengan pemberitaan terbanyak adalah **{media_top['media']}**
-  ({media_top['total_berita'] / total_med:.1%} dari seluruh berita).
-- Tahun **{int(baris_puncak['tahun'])}** memiliki jumlah berita tertinggi,
-  yaitu **{int(baris_puncak['total_berita']):,}** berita.
-        """
-    )
+    k1, k2, k3 = st.columns(3)
+    with k1:
+        with st.container(border=True):
+            st.markdown("**🚨 Kategori Teratas**")
+            st.markdown(f"### {kat_top['kategori_kriminalitas']}")
+            st.caption(
+                f"{kat_top['total_berita'] / total_kat:.1%} dari seluruh berita"
+            )
+    with k2:
+        with st.container(border=True):
+            st.markdown("**📍 Provinsi Teratas**")
+            st.markdown(f"### {prov_top['provinsi']}")
+            st.caption(
+                f"{prov_top['total_berita'] / total_prov:.1%} dari berita "
+                "yang terlokasi"
+            )
+    with k3:
+        with st.container(border=True):
+            st.markdown("**📰 Media Teratas**")
+            st.markdown(f"### {media_top['media']}")
+            st.caption(
+                f"{media_top['total_berita'] / total_med:.1%} dari seluruh berita"
+            )
 
     st.markdown("#### Pertumbuhan Pemberitaan Year-over-Year")
 
@@ -593,15 +812,12 @@ with tab_ringkasan:
             text="pertumbuhan_pct",
             color="pertumbuhan_pct",
             color_continuous_scale="RdYlGn_r",
-            labels={
-                "tahun": "Tahun",
-                "pertumbuhan_pct": "Pertumbuhan (%)"
-            }
+            labels={"tahun": "Tahun", "pertumbuhan_pct": "Pertumbuhan (%)"}
         )
         fig_growth.update_traces(texttemplate="%{text:.1f}%")
         fig_growth.update_xaxes(type="category")
         fig_growth.update_coloraxes(showscale=False)
-        st.plotly_chart(fig_growth, use_container_width=True)
+        tampil(fig_growth)
         kotak_interpretasi(interpretasi_growth(df_growth))
 
 # =========================
@@ -615,18 +831,99 @@ with tab_tren:
         x="tahun",
         y="total_berita",
         text="total_berita",
-        labels={
-            "tahun": "Tahun",
-            "total_berita": "Jumlah Berita"
-        }
+        color="tahun",
+        color_continuous_scale=SKALA,
+        labels={"tahun": "Tahun", "total_berita": "Jumlah Berita"}
     )
     fig_tahun.update_xaxes(type="category")
-    st.plotly_chart(fig_tahun, use_container_width=True)
+    fig_tahun.update_coloraxes(showscale=False)
+    tampil(fig_tahun)
     kotak_interpretasi(interpretasi_tahunan(df_tahun_filter))
 
-    st.subheader("📅 Tren Pemberitaan Bulanan")
+    st.divider()
+    st.subheader("🕒 Timeline Interaktif Bulanan")
+
+    c1, c2 = st.columns([2, 1])
+    gaya = c1.radio(
+        "Gaya grafik", ["Garis", "Area", "Batang"], horizontal=True
+    )
+    ma = c2.slider("Rata-rata bergerak (bulan)", 1, 6, 3)
+
+    ts = df_ts_filter.sort_values("periode").copy()
+    ts["mom"] = ts["total_berita"].pct_change() * 100
+    lonjakan = ts.dropna(subset=["mom"])
+    lonjakan = lonjakan[lonjakan["mom"] > 0].nlargest(3, "mom")
+
+    fig_ts = go.Figure()
+    if gaya == "Garis":
+        fig_ts.add_trace(go.Scatter(
+            x=ts["periode"], y=ts["total_berita"],
+            mode="lines+markers", name="Jumlah berita",
+            line={"color": PALET[0]}
+        ))
+    elif gaya == "Area":
+        fig_ts.add_trace(go.Scatter(
+            x=ts["periode"], y=ts["total_berita"],
+            mode="lines", fill="tozeroy", name="Jumlah berita",
+            line={"color": PALET[0]}
+        ))
+    else:
+        fig_ts.add_trace(go.Bar(
+            x=ts["periode"], y=ts["total_berita"],
+            name="Jumlah berita", marker_color=PALET[0]
+        ))
+
+    if ma > 1:
+        fig_ts.add_trace(go.Scatter(
+            x=ts["periode"],
+            y=ts["total_berita"].rolling(ma, min_periods=1).mean(),
+            mode="lines", name=f"Rata-rata {ma} bulan",
+            line={"color": PALET[2], "width": 3, "dash": "dash"}
+        ))
+
+    if not lonjakan.empty:
+        fig_ts.add_trace(go.Scatter(
+            x=lonjakan["periode"], y=lonjakan["total_berita"],
+            mode="markers", name="Lonjakan terbesar",
+            marker={
+                "symbol": "star", "size": 16, "color": "gold",
+                "line": {"width": 1, "color": "black"}
+            },
+            customdata=lonjakan["mom"],
+            hovertemplate="%{x|%b %Y}<br>%{y:,} berita<br>"
+                          "Naik %{customdata:.0f}%<extra></extra>"
+        ))
+
+    fig_ts.update_xaxes(
+        rangeslider_visible=True,
+        rangeselector={
+            "buttons": [
+                {"count": 6, "label": "6 bln", "step": "month",
+                 "stepmode": "backward"},
+                {"count": 1, "label": "1 thn", "step": "year",
+                 "stepmode": "backward"},
+                {"step": "all", "label": "Semua"}
+            ]
+        }
+    )
+    fig_ts.update_layout(
+        hovermode="x unified", yaxis_title="Jumlah Berita"
+    )
+    tampil(fig_ts, 520)
+    kotak_interpretasi(interpretasi_timeline(ts, lonjakan))
+
+    st.divider()
+    st.subheader("📅 Perbandingan Antar Tahun (Tumpang Tindih)")
+
+    mode_bulan = st.radio(
+        "Mode", ["Per bulan", "Kumulatif"], horizontal=True
+    )
 
     df_line = df_bulanan_filter.sort_values(["tahun", "bulan"]).copy()
+    if mode_bulan == "Kumulatif":
+        df_line["total_berita"] = df_line.groupby("tahun")[
+            "total_berita"
+        ].cumsum()
     df_line["tahun"] = df_line["tahun"].astype(str)
 
     fig_bulanan = px.line(
@@ -635,9 +932,11 @@ with tab_tren:
         y="total_berita",
         color="tahun",
         markers=True,
+        color_discrete_sequence=PALET,
         labels={
             "bulan": "Bulan",
-            "total_berita": "Jumlah Berita",
+            "total_berita": "Jumlah Berita" if mode_bulan == "Per bulan"
+            else "Berita Kumulatif",
             "tahun": "Tahun"
         }
     )
@@ -647,16 +946,26 @@ with tab_tren:
         ticktext=NAMA_BULAN
     )
     fig_bulanan.update_layout(hovermode="x unified")
-    st.plotly_chart(fig_bulanan, use_container_width=True)
-    kotak_interpretasi(interpretasi_bulanan(df_bulanan_filter))
+    tampil(fig_bulanan)
+    if mode_bulan == "Per bulan":
+        kotak_interpretasi(interpretasi_bulanan(df_bulanan_filter))
+    else:
+        kotak_interpretasi(
+            interpretasi_kumulatif(
+                df_bulanan_filter.assign(
+                    total_berita=df_bulanan_filter.sort_values(
+                        ["tahun", "bulan"]
+                    ).groupby("tahun")["total_berita"].cumsum()
+                )
+            )
+        )
 
+    st.divider()
     st.subheader("🔥 Heatmap Intensitas Tahun × Bulan")
 
     pivot = df_bulanan_filter.pivot_table(
-        index="tahun",
-        columns="bulan",
-        values="total_berita",
-        aggfunc="sum"
+        index="tahun", columns="bulan",
+        values="total_berita", aggfunc="sum"
     ).reindex(columns=range(1, 13))
 
     fig_heat = px.imshow(
@@ -665,40 +974,33 @@ with tab_tren:
         y=[str(t) for t in pivot.index],
         text_auto=True,
         aspect="auto",
-        color_continuous_scale="YlOrRd",
-        labels={
-            "x": "Bulan",
-            "y": "Tahun",
-            "color": "Jumlah Berita"
-        }
+        color_continuous_scale=SKALA,
+        labels={"x": "Bulan", "y": "Tahun", "color": "Jumlah Berita"}
     )
-    st.plotly_chart(fig_heat, use_container_width=True)
+    tampil(fig_heat)
     kotak_interpretasi(interpretasi_heatmap(pivot))
 
     st.subheader("🗓️ Pola Musiman: Rata-rata Berita per Bulan")
 
     musiman = (
         df_bulanan_filter
-        .groupby("bulan", as_index=False)["total_berita"]
-        .mean()
+        .groupby("bulan", as_index=False)["total_berita"].mean()
     )
-    musiman["nama_bulan"] = musiman["bulan"].apply(
-        lambda b: NAMA_BULAN[b - 1]
-    )
+    musiman["nama_bulan"] = musiman["bulan"].apply(lambda b: NAMA_BULAN[b - 1])
 
     fig_musiman = px.bar(
         musiman,
         x="nama_bulan",
         y="total_berita",
         color="total_berita",
-        color_continuous_scale="Blues",
+        color_continuous_scale=SKALA,
         labels={
             "nama_bulan": "Bulan",
             "total_berita": "Rata-rata Jumlah Berita"
         }
     )
     fig_musiman.update_coloraxes(showscale=False)
-    st.plotly_chart(fig_musiman, use_container_width=True)
+    tampil(fig_musiman)
     kotak_interpretasi(interpretasi_musiman(musiman))
 
     st.download_button(
@@ -710,35 +1012,151 @@ with tab_tren:
     )
 
 # =========================
-# TAB 3: KATEGORI
+# TAB 3: BANDINGKAN TAHUN
+# =========================
+with tab_banding:
+    st.subheader("⚖️ Bandingkan Dua Tahun")
+
+    if len(tahun_tersedia) < 2:
+        st.info("Butuh minimal dua tahun data untuk perbandingan.")
+    else:
+        b1, b2 = st.columns(2)
+        ta = b1.selectbox(
+            "Tahun A (pembanding)", tahun_tersedia,
+            index=len(tahun_tersedia) - 2
+        )
+        tb = b2.selectbox(
+            "Tahun B (target)", tahun_tersedia,
+            index=len(tahun_tersedia) - 1
+        )
+
+        if ta == tb:
+            st.warning("Pilih dua tahun yang berbeda.")
+        else:
+            pv = df_bulanan.pivot_table(
+                index="bulan", columns="tahun",
+                values="total_berita", aggfunc="sum"
+            ).reindex(range(1, 13))
+
+            cmp = pd.DataFrame({
+                "bulan": range(1, 13),
+                "A": pv[ta].values if ta in pv.columns else None,
+                "B": pv[tb].values if tb in pv.columns else None
+            })
+            cmp["selisih"] = cmp["B"] - cmp["A"]
+            cmp["persen"] = (cmp["B"] / cmp["A"] - 1) * 100
+            cmp["nama_bulan"] = NAMA_BULAN
+
+            ok = cmp.dropna(subset=["A", "B"])
+            sa, sb = ok["A"].sum(), ok["B"].sum()
+
+            m1, m2, m3 = st.columns(3)
+            m1.metric(f"Total {ta}", angka(sa))
+            m2.metric(f"Total {tb}", angka(sb))
+            m3.metric(
+                "Perubahan",
+                f"{(sb / sa - 1) * 100:+.1f}%" if sa > 0 else "-",
+                f"{angka(sb - sa)} berita",
+                delta_color="off"
+            )
+            st.caption(
+                f"Total dihitung hanya dari {len(ok)} bulan yang tersedia "
+                "di kedua tahun agar perbandingannya adil."
+            )
+
+            fig_cmp = go.Figure()
+            fig_cmp.add_trace(go.Bar(
+                x=cmp["nama_bulan"], y=cmp["A"],
+                name=str(ta), marker_color=PALET[0]
+            ))
+            fig_cmp.add_trace(go.Bar(
+                x=cmp["nama_bulan"], y=cmp["B"],
+                name=str(tb), marker_color=PALET[1]
+            ))
+            fig_cmp.update_layout(barmode="group", hovermode="x unified")
+            fig_cmp.update_yaxes(title_text="Jumlah Berita")
+            tampil(fig_cmp)
+
+            warna = [
+                "#e4572e" if v > 0 else "#3a86ff"
+                for v in ok["selisih"]
+            ]
+            fig_sel = go.Figure(go.Bar(
+                x=ok["nama_bulan"], y=ok["selisih"],
+                marker_color=warna,
+                text=ok["selisih"].apply(lambda v: f"{v:+,.0f}"),
+                textposition="outside"
+            ))
+            fig_sel.update_layout(
+                title=f"Selisih per bulan ({tb} − {ta})",
+                yaxis_title="Selisih Berita"
+            )
+            tampil(fig_sel)
+            st.caption("Merah = naik dibanding tahun A, biru = turun.")
+
+            kotak_interpretasi(interpretasi_banding(cmp, ta, tb))
+
+            with st.expander("Lihat tabel perbandingan"):
+                tabel = cmp[["nama_bulan", "A", "B", "selisih", "persen"]]
+                tabel = tabel.rename(columns={
+                    "nama_bulan": "Bulan", "A": str(ta), "B": str(tb),
+                    "selisih": "Selisih", "persen": "Perubahan (%)"
+                })
+                st.dataframe(
+                    tabel.round(1),
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+# =========================
+# TAB 4: KATEGORI
 # =========================
 with tab_kategori:
     st.subheader("🚨 Pemberitaan Berdasarkan Kategori")
 
-    kol_a, kol_b = st.columns(2)
+    tampilan_kat = st.radio(
+        "Tampilan", ["Batang + Donut", "Treemap"], horizontal=True
+    )
 
-    with kol_a:
-        fig_kat_bar = px.bar(
-            df_kategori.sort_values("total_berita"),
-            x="total_berita",
-            y="kategori_kriminalitas",
-            orientation="h",
-            text="total_berita",
-            labels={
-                "kategori_kriminalitas": "Kategori",
-                "total_berita": "Jumlah Berita"
-            }
-        )
-        st.plotly_chart(fig_kat_bar, use_container_width=True)
-
-    with kol_b:
-        fig_kategori = px.pie(
+    if tampilan_kat == "Batang + Donut":
+        kol_a, kol_b = st.columns(2)
+        with kol_a:
+            fig_kat_bar = px.bar(
+                df_kategori.sort_values("total_berita"),
+                x="total_berita",
+                y="kategori_kriminalitas",
+                orientation="h",
+                text="total_berita",
+                color="total_berita",
+                color_continuous_scale=SKALA,
+                labels={
+                    "kategori_kriminalitas": "Kategori",
+                    "total_berita": "Jumlah Berita"
+                }
+            )
+            fig_kat_bar.update_coloraxes(showscale=False)
+            tampil(fig_kat_bar)
+        with kol_b:
+            fig_kategori = px.pie(
+                df_kategori,
+                names="kategori_kriminalitas",
+                values="total_berita",
+                hole=0.45,
+                color_discrete_sequence=PALET
+            )
+            fig_kategori.update_traces(
+                textposition="inside", textinfo="percent"
+            )
+            tampil(fig_kategori)
+    else:
+        fig_kat_tree = px.treemap(
             df_kategori,
-            names="kategori_kriminalitas",
+            path=["kategori_kriminalitas"],
             values="total_berita",
-            hole=0.4
+            color="total_berita",
+            color_continuous_scale=SKALA
         )
-        st.plotly_chart(fig_kategori, use_container_width=True)
+        tampil(fig_kat_tree, 480)
 
     kotak_interpretasi(interpretasi_kategori(df_kategori))
 
@@ -746,19 +1164,14 @@ with tab_kategori:
         "total_berita", ascending=False
     ).copy()
     df_kat_tabel["persentase"] = (
-        df_kat_tabel["total_berita"] / df_kat_tabel["total_berita"].sum()
-        * 100
+        df_kat_tabel["total_berita"] / df_kat_tabel["total_berita"].sum() * 100
     ).round(2)
 
     with st.expander("Lihat tabel kategori dengan persentase"):
-        st.dataframe(
-            df_kat_tabel,
-            use_container_width=True,
-            hide_index=True
-        )
+        tabel_progres(df_kat_tabel)
 
 # =========================
-# TAB 4: WILAYAH & PETA
+# TAB 5: WILAYAH & PETA
 # =========================
 with tab_wilayah:
     st.subheader("🗺️ Peta Sebaran Pemberitaan per Provinsi")
@@ -768,9 +1181,9 @@ with tab_wilayah:
 
     tidak_cocok = df_peta[df_peta["provinsi_baku"].isna()]
     df_peta = df_peta.dropna(subset=["provinsi_baku"])
-    df_peta = (
-        df_peta.groupby("provinsi_baku", as_index=False)["total_berita"].sum()
-    )
+    df_peta = df_peta.groupby(
+        "provinsi_baku", as_index=False
+    )["total_berita"].sum()
     df_peta["lat"] = df_peta["provinsi_baku"].map(
         lambda p: KOORDINAT_PROVINSI[p][0]
     )
@@ -784,25 +1197,98 @@ with tab_wilayah:
             "koordinat, sehingga peta tidak bisa ditampilkan."
         )
     else:
-        st.plotly_chart(buat_peta(df_peta), use_container_width=True)
+        p1, p2, p3, p4 = st.columns(4)
+        gaya_peta = p1.selectbox(
+            "Gaya peta",
+            ["carto-darkmatter", "carto-positron", "open-street-map"]
+        )
+        n_peta = p2.slider(
+            "Jumlah provinsi di peta", 3, len(df_peta), len(df_peta)
+        )
+        label_peta = p3.checkbox("Tampilkan nama provinsi", False)
+        sorot = p4.selectbox(
+            "Sorot provinsi",
+            ["(Semua Indonesia)"]
+            + sorted(df_peta["provinsi_baku"].tolist())
+        )
+
+        df_peta_tampil = df_peta.nlargest(n_peta, "total_berita")
+        if sorot != "(Semua Indonesia)":
+            lat0, lon0 = KOORDINAT_PROVINSI[sorot]
+            pusat, zoom = {"lat": lat0, "lon": lon0}, 5.3
+        else:
+            pusat, zoom = {"lat": -2.5, "lon": 118}, 3.3
+
+        kolom_peta, kolom_rank = st.columns([3, 1])
+        with kolom_peta:
+            st.plotly_chart(
+                buat_peta(df_peta_tampil, gaya_peta, label_peta, pusat, zoom),
+                use_container_width=True
+            )
+        with kolom_rank:
+            st.markdown("**🏅 Peringkat Provinsi**")
+            rank = df_peta.sort_values(
+                "total_berita", ascending=False
+            )[["provinsi_baku", "total_berita"]].rename(
+                columns={"provinsi_baku": "Provinsi"}
+            )
+            tabel_progres(rank.head(15))
 
         urut_peta = df_peta.sort_values("total_berita", ascending=False)
         total_peta = urut_peta["total_berita"].sum()
-        top3_peta = urut_peta.head(3)
         daftar_top3 = ", ".join(
             f"**{r.provinsi_baku}** ({r.total_berita / total_peta:.1%})"
-            for r in top3_peta.itertuples()
+            for r in urut_peta.head(3).itertuples()
         )
         sepi = int(len(KOORDINAT_PROVINSI) - len(df_peta))
         teks_peta = (
-            f"Lingkaran terbesar dan termerah menunjukkan provinsi dengan "
-            f"pemberitaan terbanyak: {daftar_top3}. "
+            f"Lingkaran terbesar dan paling pekat warnanya menunjukkan "
+            f"provinsi dengan pemberitaan terbanyak: {daftar_top3}. "
         )
         if sepi > 0:
             teks_peta += (
                 f"Ada {sepi} provinsi yang tidak muncul di data sama sekali."
             )
         kotak_interpretasi(teks_peta)
+
+        # Kartu detail provinsi
+        if sorot != "(Semua Indonesia)":
+            baris = urut_peta[urut_peta["provinsi_baku"] == sorot].iloc[0]
+            peringkat = int(
+                urut_peta.reset_index(drop=True)
+                .index[urut_peta.reset_index(drop=True)["provinsi_baku"] == sorot][0]
+            ) + 1
+            with st.container(border=True):
+                st.markdown(f"### 🔎 Detail: {sorot}")
+                d1, d2, d3 = st.columns(3)
+                d1.metric("Jumlah Berita", angka(baris["total_berita"]))
+                d2.metric("Peringkat", f"#{peringkat} dari {len(urut_peta)}")
+                d3.metric(
+                    "Porsi Nasional",
+                    f"{baris['total_berita'] / total_peta:.1%}"
+                )
+                kab_prov = df_kabupaten[
+                    df_kabupaten["provinsi_baku"] == sorot
+                ].nlargest(5, "total_berita")
+                if kab_prov.empty:
+                    st.caption("Data kabupaten/kota provinsi ini tidak tersedia.")
+                else:
+                    fig_det = px.bar(
+                        kab_prov.sort_values("total_berita"),
+                        x="total_berita",
+                        y="kabupaten_kota",
+                        orientation="h",
+                        text="total_berita",
+                        color_discrete_sequence=[PALET[0]],
+                        labels={
+                            "kabupaten_kota": "Kabupaten/Kota",
+                            "total_berita": "Jumlah Berita"
+                        }
+                    )
+                    fig_det.update_layout(
+                        title="5 kabupaten/kota teratas", height=300
+                    )
+                    tampil(fig_det)
 
     if not tidak_cocok.empty:
         st.caption(
@@ -827,49 +1313,16 @@ with tab_wilayah:
         x="total_berita",
         y="provinsi",
         orientation="h",
-        labels={
-            "provinsi": "Provinsi",
-            "total_berita": "Jumlah Berita"
-        }
+        color="total_berita",
+        color_continuous_scale=SKALA,
+        labels={"provinsi": "Provinsi", "total_berita": "Jumlah Berita"}
     )
-    st.plotly_chart(fig_provinsi, use_container_width=True)
+    fig_provinsi.update_coloraxes(showscale=False)
+    tampil(fig_provinsi)
     kotak_interpretasi(interpretasi_provinsi(df_lokasi, top_n_provinsi))
 
     st.markdown("#### Konsentrasi Pemberitaan Provinsi (Pareto)")
-
-    pareto_prov = df_lokasi.sort_values(
-        "total_berita", ascending=False
-    ).head(15).copy()
-    pareto_prov["kumulatif_pct"] = (
-        pareto_prov["total_berita"].cumsum()
-        / df_lokasi["total_berita"].sum() * 100
-    )
-
-    fig_pareto = make_subplots(specs=[[{"secondary_y": True}]])
-    fig_pareto.add_trace(
-        go.Bar(
-            x=pareto_prov["provinsi"],
-            y=pareto_prov["total_berita"],
-            name="Jumlah Berita"
-        ),
-        secondary_y=False
-    )
-    fig_pareto.add_trace(
-        go.Scatter(
-            x=pareto_prov["provinsi"],
-            y=pareto_prov["kumulatif_pct"],
-            name="Kumulatif (%)",
-            mode="lines+markers"
-        ),
-        secondary_y=True
-    )
-    fig_pareto.update_yaxes(
-        title_text="Jumlah Berita", secondary_y=False
-    )
-    fig_pareto.update_yaxes(
-        title_text="Kumulatif (%)", range=[0, 100], secondary_y=True
-    )
-    st.plotly_chart(fig_pareto, use_container_width=True)
+    tampil(grafik_pareto(df_lokasi, "provinsi"))
     kotak_interpretasi(
         interpretasi_pareto(df_lokasi, "provinsi", len(df_lokasi))
     )
@@ -879,8 +1332,8 @@ with tab_wilayah:
 
     pilih_provinsi = st.selectbox(
         "Pilih Provinsi",
-        ["Semua Provinsi"] +
-        sorted(df_kabupaten["provinsi"].dropna().unique().tolist())
+        ["Semua Provinsi"]
+        + sorted(df_kabupaten["provinsi"].dropna().unique().tolist())
     )
 
     if pilih_provinsi == "Semua Provinsi":
@@ -897,9 +1350,7 @@ with tab_wilayah:
         value=min(10, len(data_kabupaten))
     )
 
-    top_kabupaten = data_kabupaten.nlargest(
-        top_n_kabupaten, "total_berita"
-    )
+    top_kabupaten = data_kabupaten.nlargest(top_n_kabupaten, "total_berita")
 
     hover_cols = (
         ["kode_wilayah"] if "kode_wilayah" in top_kabupaten.columns else []
@@ -911,6 +1362,7 @@ with tab_wilayah:
         y="kabupaten_kota",
         orientation="h",
         color="provinsi",
+        color_discrete_sequence=PALET,
         hover_data=hover_cols,
         labels={
             "kabupaten_kota": "Kabupaten/Kota",
@@ -918,101 +1370,113 @@ with tab_wilayah:
             "provinsi": "Provinsi"
         }
     )
-    st.plotly_chart(fig_kabupaten, use_container_width=True)
+    tampil(fig_kabupaten)
     kotak_interpretasi(interpretasi_kabupaten(data_kabupaten, pilih_provinsi))
 
-    st.markdown("#### Peta Proporsi Provinsi → Kabupaten/Kota (Treemap)")
+    st.markdown("#### Proporsi Provinsi → Kabupaten/Kota")
 
+    jenis_hirarki = st.radio(
+        "Bentuk visual", ["Treemap", "Sunburst"], horizontal=True
+    )
     df_tree = df_kabupaten[df_kabupaten["total_berita"] > 0].nlargest(
         100, "total_berita"
     )
-
-    fig_tree = px.treemap(
-        df_tree,
-        path=["provinsi", "kabupaten_kota"],
-        values="total_berita"
-    )
-    st.plotly_chart(fig_tree, use_container_width=True)
-    st.caption(
-        "Treemap menampilkan 100 kabupaten/kota dengan berita terbanyak. "
-        "Semakin luas kotaknya, semakin banyak beritanya."
-    )
-
-    with st.expander("Lihat seluruh data kabupaten/kota"):
-        st.dataframe(
-            data_kabupaten.sort_values(
-                "total_berita", ascending=False
-            ),
-            use_container_width=True,
-            hide_index=True
+    if jenis_hirarki == "Treemap":
+        fig_tree = px.treemap(
+            df_tree,
+            path=["provinsi", "kabupaten_kota"],
+            values="total_berita",
+            color="total_berita",
+            color_continuous_scale=SKALA
         )
+    else:
+        fig_tree = px.sunburst(
+            df_tree,
+            path=["provinsi", "kabupaten_kota"],
+            values="total_berita",
+            color="total_berita",
+            color_continuous_scale=SKALA
+        )
+    tampil(fig_tree, 560)
+    st.caption(
+        "Menampilkan 100 kabupaten/kota dengan berita terbanyak. "
+        "Klik sebuah blok untuk zoom ke dalamnya."
+    )
+
+    st.markdown("#### 🔍 Cari Kabupaten/Kota")
+    kata = st.text_input("Ketik nama kabupaten/kota", "")
+    tabel_kab = data_kabupaten.sort_values("total_berita", ascending=False)
+    if kata.strip():
+        tabel_kab = tabel_kab[
+            tabel_kab["kabupaten_kota"].astype(str).str.contains(
+                kata.strip(), case=False, na=False
+            )
+        ]
+    tabel_progres(tabel_kab.drop(columns=["provinsi_baku"], errors="ignore"))
 
     st.download_button(
         "⬇️ Download data kabupaten/kota (CSV)",
-        data=data_kabupaten.sort_values(
-            "total_berita", ascending=False
-        ).to_csv(index=False).encode("utf-8"),
+        data=tabel_kab.drop(columns=["provinsi_baku"], errors="ignore")
+        .to_csv(index=False).encode("utf-8"),
         file_name="berita_kabupaten_kota.csv",
         mime="text/csv"
     )
 
 # =========================
-# TAB 5: MEDIA
+# TAB 6: MEDIA
 # =========================
 with tab_media:
     st.subheader("📰 Media dengan Pemberitaan Terbanyak")
 
-    top_media = df_media.nlargest(10, "total_berita")
+    top_n_media = st.slider("Jumlah media yang ditampilkan", 5, 30, 10)
+    top_media = df_media.nlargest(top_n_media, "total_berita")
 
-    fig_media = px.bar(
-        top_media.sort_values("total_berita"),
-        x="total_berita",
-        y="media",
-        orientation="h",
-        labels={
-            "media": "Media",
-            "total_berita": "Jumlah Berita"
-        }
-    )
-    st.plotly_chart(fig_media, use_container_width=True)
+    m_a, m_b = st.columns([2, 1])
+    with m_a:
+        fig_media = px.bar(
+            top_media.sort_values("total_berita"),
+            x="total_berita",
+            y="media",
+            orientation="h",
+            color="total_berita",
+            color_continuous_scale=SKALA,
+            labels={"media": "Media", "total_berita": "Jumlah Berita"}
+        )
+        fig_media.update_coloraxes(showscale=False)
+        tampil(fig_media)
+    with m_b:
+        lainnya = df_media["total_berita"].sum() - top_media["total_berita"].sum()
+        df_donut = pd.concat([
+            top_media[["media", "total_berita"]],
+            pd.DataFrame({"media": ["Media lainnya"], "total_berita": [lainnya]})
+        ])
+        fig_donut = px.pie(
+            df_donut, names="media", values="total_berita",
+            hole=0.5, color_discrete_sequence=PALET
+        )
+        fig_donut.update_traces(textinfo="percent")
+        fig_donut.update_layout(showlegend=False, title="Porsi media teratas")
+        tampil(fig_donut)
+
     kotak_interpretasi(interpretasi_media(df_media))
 
     st.markdown("#### Konsentrasi Media (Pareto)")
-
-    pareto_media = df_media.sort_values(
-        "total_berita", ascending=False
-    ).head(15).copy()
-    pareto_media["kumulatif_pct"] = (
-        pareto_media["total_berita"].cumsum()
-        / df_media["total_berita"].sum() * 100
-    )
-
-    fig_pm = make_subplots(specs=[[{"secondary_y": True}]])
-    fig_pm.add_trace(
-        go.Bar(
-            x=pareto_media["media"],
-            y=pareto_media["total_berita"],
-            name="Jumlah Berita"
-        ),
-        secondary_y=False
-    )
-    fig_pm.add_trace(
-        go.Scatter(
-            x=pareto_media["media"],
-            y=pareto_media["kumulatif_pct"],
-            name="Kumulatif (%)",
-            mode="lines+markers"
-        ),
-        secondary_y=True
-    )
-    fig_pm.update_yaxes(title_text="Jumlah Berita", secondary_y=False)
-    fig_pm.update_yaxes(
-        title_text="Kumulatif (%)", range=[0, 100], secondary_y=True
-    )
-    st.plotly_chart(fig_pm, use_container_width=True)
+    tampil(grafik_pareto(df_media, "media"))
     kotak_interpretasi(
         interpretasi_pareto(df_media, "media", angka(len(df_media)))
     )
+
+    st.markdown("#### 🔍 Cari Media")
+    kata_media = st.text_input("Ketik nama media", "")
+    tabel_media = df_media.sort_values("total_berita", ascending=False)
+    if kata_media.strip():
+        tabel_media = tabel_media[
+            tabel_media["media"].astype(str).str.contains(
+                kata_media.strip(), case=False, na=False
+            )
+        ]
+    tabel_progres(tabel_media.head(200))
+    st.caption("Tabel menampilkan maksimal 200 baris teratas hasil pencarian.")
 
 st.divider()
 
