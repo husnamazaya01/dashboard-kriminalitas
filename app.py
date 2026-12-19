@@ -22,12 +22,9 @@ NAMA_BULAN_PANJANG = [
     "Juli", "Agustus", "September", "Oktober", "November", "Desember"
 ]
 
-SKEMA_WARNA = {
-    "🔥 Hangat": ("YlOrRd", px.colors.qualitative.Bold),
-    "🌊 Laut": ("Blues", px.colors.qualitative.Safe),
-    "🌈 Pelangi": ("Turbo", px.colors.qualitative.Vivid),
-    "🌿 Hijau": ("Viridis", px.colors.qualitative.Set2),
-}
+# Skema warna dikunci (hangat)
+SKALA = "YlOrRd"
+PALET = px.colors.qualitative.Bold
 
 # =========================
 # CSS
@@ -248,7 +245,7 @@ tahun_tidak_lengkap = bulan_per_tahun[bulan_per_tahun < 12].index.tolist()
 # =========================
 # SIDEBAR
 # =========================
-st.sidebar.header("🎛️ Filter Dashboard")
+st.sidebar.header("🎛️ Filter")
 
 tahun_tersedia = sorted(df_tahun["tahun"].unique().tolist())
 
@@ -271,23 +268,20 @@ st.sidebar.button(
     use_container_width=True
 )
 
-nama_skema = st.sidebar.selectbox("🎨 Skema warna", list(SKEMA_WARNA.keys()))
-SKALA, PALET = SKEMA_WARNA[nama_skema]
-
-tampil_interpretasi = st.sidebar.checkbox("📝 Tampilkan interpretasi", True)
+tampil_interpretasi = st.sidebar.checkbox("Tampilkan catatan di bawah grafik", True)
 
 if st.sidebar.button("🔄 Muat ulang data", use_container_width=True):
     st.cache_data.clear()
     st.rerun()
 
 st.sidebar.caption(
-    "Filter tahun berlaku untuk grafik tren. Kategori, wilayah, dan "
-    "media ditampilkan untuk seluruh periode."
+    "Filter tahun hanya berpengaruh ke grafik tren. Kategori, wilayah, "
+    "dan media selalu memakai seluruh data."
 )
 
 if tahun_tidak_lengkap:
     st.sidebar.warning(
-        "Data belum lengkap 12 bulan pada tahun: "
+        "Data belum lengkap 12 bulan: "
         + ", ".join(str(t) for t in tahun_tidak_lengkap)
     )
 
@@ -301,12 +295,13 @@ df_bulanan_filter = df_bulanan[
 ].copy()
 df_ts_filter = df_ts[df_ts["tahun"].isin(tahun_pilihan)].copy()
 
+
 # =========================
 # HELPER TAMPILAN
 # =========================
 def kotak_interpretasi(teks):
     if tampil_interpretasi:
-        st.info(f"📝 **Interpretasi**\n\n{teks}")
+        st.info(teks)
 
 
 def tampil(fig, tinggi=None):
@@ -396,15 +391,15 @@ def buat_peta(df_peta, gaya_peta, label, pusat, zoom):
 
 
 # =========================
-# FUNGSI INTERPRETASI
+# TEKS CATATAN DI BAWAH GRAFIK
 # =========================
 def interpretasi_tahunan(d):
     d = d.sort_values("tahun")
     puncak = d.loc[d["total_berita"].idxmax()]
     rendah = d.loc[d["total_berita"].idxmin()]
     teks = (
-        f"Pemberitaan tertinggi terjadi pada **{int(puncak['tahun'])}** "
-        f"({angka(puncak['total_berita'])} berita) dan terendah pada "
+        f"Berita terbanyak ada di tahun **{int(puncak['tahun'])}** "
+        f"({angka(puncak['total_berita'])} berita), paling sedikit di "
         f"**{int(rendah['tahun'])}** ({angka(rendah['total_berita'])} berita)."
     )
     if len(d) >= 2:
@@ -412,22 +407,21 @@ def interpretasi_tahunan(d):
         selisih_tahun = int(akhir["tahun"] - awal["tahun"])
         if awal["total_berita"] > 0 and selisih_tahun > 0:
             perubahan = (akhir["total_berita"] / awal["total_berita"] - 1) * 100
-            cagr = (
+            rata = (
                 (akhir["total_berita"] / awal["total_berita"])
                 ** (1 / selisih_tahun) - 1
             ) * 100
             arah = "naik" if perubahan >= 0 else "turun"
             teks += (
                 f" Dari {int(awal['tahun'])} ke {int(akhir['tahun'])}, "
-                f"pemberitaan **{arah} {abs(perubahan):.1f}%** "
-                f"(rata-rata {cagr:+.1f}% per tahun)."
+                f"jumlahnya {arah} **{abs(perubahan):.1f}%**, atau sekitar "
+                f"{rata:+.1f}% tiap tahun."
             )
     tidak_lengkap = [int(t) for t in d["tahun"] if t in tahun_tidak_lengkap]
     if tidak_lengkap:
         teks += (
-            f" ⚠️ Data {', '.join(str(t) for t in tidak_lengkap)} belum "
-            "mencakup 12 bulan, sehingga totalnya bisa lebih rendah dari "
-            "kondisi sebenarnya."
+            f" Perlu diingat, data {', '.join(str(t) for t in tidak_lengkap)} "
+            "belum 12 bulan penuh, jadi angkanya masih bisa bertambah."
         )
     return teks
 
@@ -436,16 +430,16 @@ def interpretasi_growth(d):
     naik = d.loc[d["pertumbuhan_pct"].idxmax()]
     turun = d.loc[d["pertumbuhan_pct"].idxmin()]
     teks = (
-        f"Kenaikan terbesar terjadi pada **{int(naik['tahun'])}** "
+        f"Kenaikan paling tinggi terjadi di **{int(naik['tahun'])}** "
         f"({naik['pertumbuhan_pct']:+.1f}%)."
     )
     if turun["pertumbuhan_pct"] < 0:
         teks += (
-            f" Penurunan terdalam terjadi pada **{int(turun['tahun'])}** "
+            f" Penurunan paling dalam di **{int(turun['tahun'])}** "
             f"({turun['pertumbuhan_pct']:+.1f}%)."
         )
     else:
-        teks += " Tidak ada tahun yang mengalami penurunan pemberitaan."
+        teks += " Belum ada tahun yang jumlah beritanya turun."
     return teks
 
 
@@ -456,18 +450,18 @@ def interpretasi_timeline(ts, lonjakan):
     rata = ts["total_berita"].mean()
     arah = "di atas" if terakhir["total_berita"] >= rata else "di bawah"
     teks = (
-        f"Bulan terakhir pada data ({NAMA_BULAN_PANJANG[int(terakhir['bulan']) - 1]} "
-        f"{int(terakhir['tahun'])}) mencatat **{angka(terakhir['total_berita'])}** "
-        f"berita, {arah} rata-rata bulanan periode ini "
-        f"({angka(rata)} berita)."
+        f"Bulan terakhir di data adalah "
+        f"{NAMA_BULAN_PANJANG[int(terakhir['bulan']) - 1]} "
+        f"{int(terakhir['tahun'])} dengan **{angka(terakhir['total_berita'])}** "
+        f"berita, {arah} rata-rata bulanan ({angka(rata)} berita)."
     )
     if not lonjakan.empty:
         daftar = "; ".join(
             f"**{NAMA_BULAN_PANJANG[int(r.bulan) - 1]} {int(r.tahun)}** "
-            f"(+{r.mom:.0f}%)"
+            f"(naik {r.mom:.0f}%)"
             for r in lonjakan.itertuples()
         )
-        teks += f" Lonjakan bulan-ke-bulan terbesar (tanda ⭐): {daftar}."
+        teks += f" Lonjakan terbesar dari bulan sebelumnya (tanda ⭐): {daftar}."
     return teks
 
 
@@ -476,11 +470,9 @@ def interpretasi_bulanan(d):
     puncak = d.loc[d["total_berita"].idxmax()]
     rendah = d.loc[d["total_berita"].idxmin()]
     teks = (
-        f"Bulan dengan berita terbanyak adalah "
-        f"**{NAMA_BULAN_PANJANG[int(puncak['bulan']) - 1]} "
-        f"{int(puncak['tahun'])}** ({angka(puncak['total_berita'])} berita), "
-        f"sedangkan yang paling sedikit adalah "
-        f"**{NAMA_BULAN_PANJANG[int(rendah['bulan']) - 1]} "
+        f"Bulan paling ramai: **{NAMA_BULAN_PANJANG[int(puncak['bulan']) - 1]} "
+        f"{int(puncak['tahun'])}** ({angka(puncak['total_berita'])} berita). "
+        f"Paling sepi: **{NAMA_BULAN_PANJANG[int(rendah['bulan']) - 1]} "
         f"{int(rendah['tahun'])}** ({angka(rendah['total_berita'])} berita)."
     )
     rata_tahun = d.groupby("tahun")["total_berita"].mean()
@@ -488,9 +480,9 @@ def interpretasi_bulanan(d):
         t_tinggi = int(rata_tahun.idxmax())
         t_rendah = int(rata_tahun.idxmin())
         teks += (
-            f" Rata-rata bulanan tertinggi ada di **{t_tinggi}** "
-            f"({angka(rata_tahun.max())}/bulan), terendah di **{t_rendah}** "
-            f"({angka(rata_tahun.min())}/bulan)."
+            f" Rata-rata per bulan paling tinggi di **{t_tinggi}** "
+            f"({angka(rata_tahun.max())}) dan paling rendah di **{t_rendah}** "
+            f"({angka(rata_tahun.min())})."
         )
     return teks
 
@@ -504,32 +496,28 @@ def interpretasi_kumulatif(d):
         for t, v in zip(sub["tahun"], sub["total_berita"])
     )
     return (
-        f"Sampai bulan ke-{m} ({NAMA_BULAN_PANJANG[m - 1]}), yaitu bulan "
-        f"terakhir yang dimiliki semua tahun terpilih, total berita "
-        f"terkumpul dari yang tertinggi: {urut}. Perbandingan ini adil "
-        "karena periodenya sama."
+        f"Sampai {NAMA_BULAN_PANJANG[m - 1]} (bulan terakhir yang dimiliki "
+        f"semua tahun terpilih), total berita dari yang terbanyak: {urut}. "
+        "Periodenya sama, jadi perbandingannya adil."
     )
 
 
 def interpretasi_heatmap(pv):
     stacked = pv.stack()
     if stacked.empty:
-        return "Data tidak cukup untuk heatmap."
+        return "Data belum cukup untuk heatmap."
     (t_max, b_max) = stacked.idxmax()
     (t_min, b_min) = stacked.idxmin()
     kosong = int(pv.isna().sum().sum())
     teks = (
-        f"Sel paling gelap (intensitas tertinggi) ada pada "
+        f"Kotak paling gelap ada di "
         f"**{NAMA_BULAN_PANJANG[int(b_max) - 1]} {int(t_max)}** "
-        f"dengan {angka(stacked.max())} berita; yang paling terang pada "
+        f"({angka(stacked.max())} berita), yang paling terang di "
         f"**{NAMA_BULAN_PANJANG[int(b_min) - 1]} {int(t_min)}** "
-        f"dengan {angka(stacked.min())} berita."
+        f"({angka(stacked.min())} berita)."
     )
     if kosong > 0:
-        teks += (
-            f" Terdapat {kosong} sel kosong, artinya data bulan tersebut "
-            "belum tersedia."
-        )
+        teks += f" Ada {kosong} kotak kosong karena datanya belum tersedia."
     return teks
 
 
@@ -540,18 +528,15 @@ def interpretasi_musiman(m):
     )
     rendah = NAMA_BULAN_PANJANG[int(urut.iloc[-1]["bulan"]) - 1]
     teks = (
-        f"Tiga bulan dengan rata-rata berita tertinggi: **{top3}**. "
-        f"Bulan terendah: **{rendah}**."
+        f"Rata-rata berita paling banyak muncul di **{top3}**, "
+        f"paling sedikit di **{rendah}**."
     )
     if urut.iloc[-1]["total_berita"] > 0:
         rasio = urut.iloc[0]["total_berita"] / urut.iloc[-1]["total_berita"]
-        teks += (
-            f" Selisih bulan tertinggi dan terendah sekitar "
-            f"**{rasio:.1f}x**."
-        )
+        teks += f" Selisih bulan tertinggi dan terendah sekitar **{rasio:.1f} kali**."
     teks += (
-        " Pola ini sebaiknya dibaca hati-hati karena dipengaruhi tren "
-        "kenaikan antar tahun."
+        " Jangan langsung disimpulkan sebagai pola musiman, karena angkanya "
+        "ikut terdorong oleh kenaikan berita dari tahun ke tahun."
     )
     return teks
 
@@ -559,25 +544,25 @@ def interpretasi_musiman(m):
 def interpretasi_banding(cmp, ta, tb):
     ok = cmp.dropna(subset=["A", "B"])
     if ok.empty:
-        return "Tidak ada bulan yang sama-sama tersedia di kedua tahun."
+        return "Tidak ada bulan yang datanya ada di kedua tahun."
     sa, sb = ok["A"].sum(), ok["B"].sum()
     naik = ok.loc[ok["selisih"].idxmax()]
     turun = ok.loc[ok["selisih"].idxmin()]
     n_naik = int((ok["selisih"] > 0).sum())
     teks = (
-        f"Pada {len(ok)} bulan yang tersedia di kedua tahun, {tb} mencatat "
-        f"**{angka(sb)}** berita dibanding **{angka(sa)}** pada {ta}"
+        f"Dari {len(ok)} bulan yang ada di kedua tahun, {tb} punya "
+        f"**{angka(sb)}** berita, sedangkan {ta} **{angka(sa)}**"
     )
     if sa > 0:
         teks += f" (**{(sb / sa - 1) * 100:+.1f}%**)"
     teks += (
-        f". Sebanyak {n_naik} dari {len(ok)} bulan mengalami kenaikan. "
+        f". {n_naik} dari {len(ok)} bulan jumlahnya naik. "
         f"Selisih terbesar ada di **{NAMA_BULAN_PANJANG[int(naik['bulan']) - 1]}** "
         f"({naik['selisih']:+,.0f})."
     )
     if turun["selisih"] < 0:
         teks += (
-            f" Penurunan terdalam ada di "
+            f" Penurunan terbesar ada di "
             f"**{NAMA_BULAN_PANJANG[int(turun['bulan']) - 1]}** "
             f"({turun['selisih']:+,.0f})."
         )
@@ -589,21 +574,19 @@ def interpretasi_kategori(d):
     total = urut["total_berita"].sum()
     top = urut.iloc[0]
     teks = (
-        f"Kategori dominan adalah **{top['kategori_kriminalitas']}** "
-        f"dengan {angka(top['total_berita'])} berita "
-        f"({top['total_berita'] / total:.1%} dari total)."
+        f"**{top['kategori_kriminalitas']}** paling sering diberitakan: "
+        f"{angka(top['total_berita'])} berita, atau {top['total_berita'] / total:.1%} "
+        "dari semua berita."
     )
     if len(urut) >= 3:
         share3 = urut["total_berita"].head(3).sum() / total
         nama3 = ", ".join(urut["kategori_kriminalitas"].head(3))
         teks += (
-            f" Tiga kategori teratas ({nama3}) menyumbang "
-            f"**{share3:.1%}** seluruh berita."
+            f" Tiga teratas ({nama3}) sudah memegang **{share3:.1%}**."
         )
         bawah = urut.iloc[-1]
         teks += (
-            f" Kategori paling jarang diberitakan: "
-            f"**{bawah['kategori_kriminalitas']}** "
+            f" Yang paling jarang: **{bawah['kategori_kriminalitas']}** "
             f"({bawah['total_berita'] / total:.1%})."
         )
     return teks
@@ -614,18 +597,18 @@ def interpretasi_provinsi(d_all, n):
     total = urut["total_berita"].sum()
     top = urut.iloc[0]
     teks = (
-        f"**{top['provinsi']}** adalah provinsi dengan pemberitaan terbanyak "
-        f"({angka(top['total_berita'])} berita, "
-        f"{top['total_berita'] / total:.1%} dari berita yang terlokasi)."
+        f"**{top['provinsi']}** paling banyak diberitakan, dengan "
+        f"{angka(top['total_berita'])} berita "
+        f"({top['total_berita'] / total:.1%} dari berita yang ada lokasinya)."
     )
     if len(urut) >= 2 and urut.iloc[1]["total_berita"] > 0:
         rasio = top["total_berita"] / urut.iloc[1]["total_berita"]
         teks += (
-            f" Angkanya {rasio:.1f}x lipat provinsi kedua, "
+            f" Jumlahnya {rasio:.1f} kali lipat provinsi di posisi kedua, "
             f"**{urut.iloc[1]['provinsi']}**."
         )
     share_n = urut["total_berita"].head(n).sum() / total
-    teks += f" {n} provinsi teratas menyumbang **{share_n:.1%}** dari total."
+    teks += f" {n} provinsi teratas totalnya **{share_n:.1%}**."
     return teks
 
 
@@ -634,9 +617,8 @@ def interpretasi_pareto(d_all, label, jumlah_total):
     kum = urut["total_berita"].cumsum() / urut["total_berita"].sum()
     n80 = int((kum < 0.8).sum() + 1)
     return (
-        f"Hanya **{n80} {label}** dari total {jumlah_total} yang sudah "
-        f"mencakup 80% seluruh pemberitaan. Semakin kecil angkanya, "
-        "semakin terkonsentrasi pemberitaan pada beberapa pihak saja."
+        f"Cukup **{n80} {label}** (dari {jumlah_total}) untuk mencapai 80% "
+        "seluruh berita. Makin kecil angkanya, makin terpusat beritanya."
     )
 
 
@@ -644,7 +626,7 @@ def interpretasi_kabupaten(d, nama_provinsi):
     urut = d.sort_values("total_berita", ascending=False)
     total = urut["total_berita"].sum()
     if total == 0 or urut.empty:
-        return "Data kabupaten/kota tidak tersedia."
+        return "Data kabupaten/kota belum tersedia."
     top = urut.iloc[0]
     lokasi = (
         "seluruh Indonesia" if nama_provinsi == "Semua Provinsi"
@@ -652,12 +634,12 @@ def interpretasi_kabupaten(d, nama_provinsi):
     )
     teks = (
         f"Di {lokasi}, **{top['kabupaten_kota']}** ({top['provinsi']}) "
-        f"paling banyak diberitakan dengan {angka(top['total_berita'])} "
-        f"berita ({top['total_berita'] / total:.1%} dari total wilayah ini)."
+        f"paling sering muncul: {angka(top['total_berita'])} berita "
+        f"({top['total_berita'] / total:.1%})."
     )
     if len(urut) >= 5:
         share5 = urut["total_berita"].head(5).sum() / total
-        teks += f" Lima wilayah teratas menyumbang **{share5:.1%}**."
+        teks += f" Lima wilayah teratas totalnya **{share5:.1%}**."
     return teks
 
 
@@ -667,14 +649,12 @@ def interpretasi_media(d_all):
     top = urut.iloc[0]
     share10 = urut["total_berita"].head(10).sum() / total
     return (
-        f"**{top['media']}** adalah media paling aktif "
-        f"({angka(top['total_berita'])} berita, "
-        f"{top['total_berita'] / total:.1%} dari total). "
-        f"Sepuluh media teratas menyumbang **{share10:.1%}** dari seluruh "
-        f"berita, dari total {angka(len(urut))} media. Artinya sumber "
-        "pemberitaan "
-        + ("cukup terkonsentrasi pada beberapa media."
-           if share10 > 0.5 else "relatif tersebar ke banyak media.")
+        f"**{top['media']}** paling banyak menulis: "
+        f"{angka(top['total_berita'])} berita ({top['total_berita'] / total:.1%}). "
+        f"Sepuluh media teratas memegang **{share10:.1%}** dari seluruh berita, "
+        f"padahal totalnya ada {angka(len(urut))} media. "
+        + ("Jadi sumber beritanya cukup terpusat di beberapa media."
+           if share10 > 0.5 else "Jadi sumber beritanya cukup menyebar.")
     )
 
 
@@ -694,7 +674,7 @@ st.markdown(
     f"""
 <div class="hero">
   <h1>📊 Dashboard Big Data Kriminalitas Indonesia</h1>
-  <p>Analisis tren pemberitaan kriminalitas lokal Indonesia
+  <p>Tren pemberitaan kriminalitas lokal Indonesia
   {int(df_tahun['tahun'].min())}–{int(df_tahun['tahun'].max())}</p>
   <span class="chip">📰 {angka(total_berita)} berita</span>
   <span class="chip">🗞️ {angka(total_media)} media</span>
@@ -727,7 +707,7 @@ tab_ringkasan, tab_tren, tab_banding, tab_kategori, tab_wilayah, tab_media = st.
 # TAB 1: RINGKASAN
 # =========================
 with tab_ringkasan:
-    st.subheader("💡 Ringkasan Cepat")
+    st.subheader("Ringkasan")
 
     fig_spark = px.area(
         df_ts,
@@ -738,7 +718,7 @@ with tab_ringkasan:
     )
     fig_spark.update_layout(height=230, hovermode="x unified")
     tampil(fig_spark)
-    st.caption("Seluruh periode data, tidak terpengaruh filter tahun.")
+    st.caption("Menampilkan seluruh periode, tidak terpengaruh filter tahun.")
 
     baris_puncak = df_tahun.loc[df_tahun["total_berita"].idxmax()]
     baris_akhir = df_tahun.iloc[-1]
@@ -755,7 +735,7 @@ with tab_ringkasan:
 
     i1, i2, i3 = st.columns(3)
     i1.metric(
-        "🏆 Tahun Puncak",
+        "🏆 Tahun Terbanyak",
         int(baris_puncak["tahun"]),
         f"{int(baris_puncak['total_berita']):,} berita",
         delta_color="off"
@@ -764,12 +744,12 @@ with tab_ringkasan:
         i2.metric(
             f"🚀 Pertumbuhan {int(baris_akhir['tahun'])}",
             f"{baris_akhir['pertumbuhan_pct']:+.1f}%",
-            "vs tahun sebelumnya",
+            "dibanding tahun sebelumnya",
             delta_color="off"
         )
     else:
         i2.metric("🚀 Pertumbuhan Tahun Terakhir", "-")
-    i3.metric("📆 Bulan Rata-rata Tertinggi", NAMA_BULAN[bulan_puncak - 1])
+    i3.metric("📆 Bulan Paling Ramai (rata-rata)", NAMA_BULAN[bulan_puncak - 1])
 
     k1, k2, k3 = st.columns(3)
     with k1:
@@ -777,7 +757,7 @@ with tab_ringkasan:
             st.markdown("**🚨 Kategori Teratas**")
             st.markdown(f"### {kat_top['kategori_kriminalitas']}")
             st.caption(
-                f"{kat_top['total_berita'] / total_kat:.1%} dari seluruh berita"
+                f"{kat_top['total_berita'] / total_kat:.1%} dari semua berita"
             )
     with k2:
         with st.container(border=True):
@@ -785,24 +765,24 @@ with tab_ringkasan:
             st.markdown(f"### {prov_top['provinsi']}")
             st.caption(
                 f"{prov_top['total_berita'] / total_prov:.1%} dari berita "
-                "yang terlokasi"
+                "yang ada lokasinya"
             )
     with k3:
         with st.container(border=True):
             st.markdown("**📰 Media Teratas**")
             st.markdown(f"### {media_top['media']}")
             st.caption(
-                f"{media_top['total_berita'] / total_med:.1%} dari seluruh berita"
+                f"{media_top['total_berita'] / total_med:.1%} dari semua berita"
             )
 
-    st.markdown("#### Pertumbuhan Pemberitaan Year-over-Year")
+    st.markdown("#### Pertumbuhan Berita dari Tahun ke Tahun")
 
     df_growth = df_tahun_filter.dropna(subset=["pertumbuhan_pct"])
 
     if df_growth.empty:
         st.info(
-            "Pertumbuhan tidak tersedia untuk tahun yang dipilih "
-            "(tahun pertama tidak punya pembanding)."
+            "Pertumbuhan belum bisa dihitung untuk tahun yang dipilih "
+            "karena tahun pertama tidak punya pembanding."
         )
     else:
         fig_growth = px.bar(
@@ -824,7 +804,7 @@ with tab_ringkasan:
 # TAB 2: TREN WAKTU
 # =========================
 with tab_tren:
-    st.subheader("📈 Tren Pemberitaan per Tahun")
+    st.subheader("Jumlah Berita per Tahun")
 
     fig_tahun = px.bar(
         df_tahun_filter,
@@ -841,7 +821,7 @@ with tab_tren:
     kotak_interpretasi(interpretasi_tahunan(df_tahun_filter))
 
     st.divider()
-    st.subheader("🕒 Timeline Interaktif Bulanan")
+    st.subheader("Timeline Bulanan")
 
     c1, c2 = st.columns([2, 1])
     gaya = c1.radio(
@@ -913,7 +893,7 @@ with tab_tren:
     kotak_interpretasi(interpretasi_timeline(ts, lonjakan))
 
     st.divider()
-    st.subheader("📅 Perbandingan Antar Tahun (Tumpang Tindih)")
+    st.subheader("Perbandingan Antar Tahun")
 
     mode_bulan = st.radio(
         "Mode", ["Per bulan", "Kumulatif"], horizontal=True
@@ -961,7 +941,7 @@ with tab_tren:
         )
 
     st.divider()
-    st.subheader("🔥 Heatmap Intensitas Tahun × Bulan")
+    st.subheader("Heatmap Tahun × Bulan")
 
     pivot = df_bulanan_filter.pivot_table(
         index="tahun", columns="bulan",
@@ -980,7 +960,7 @@ with tab_tren:
     tampil(fig_heat)
     kotak_interpretasi(interpretasi_heatmap(pivot))
 
-    st.subheader("🗓️ Pola Musiman: Rata-rata Berita per Bulan")
+    st.subheader("Rata-rata Berita per Bulan")
 
     musiman = (
         df_bulanan_filter
@@ -1015,10 +995,10 @@ with tab_tren:
 # TAB 3: BANDINGKAN TAHUN
 # =========================
 with tab_banding:
-    st.subheader("⚖️ Bandingkan Dua Tahun")
+    st.subheader("Bandingkan Dua Tahun")
 
     if len(tahun_tersedia) < 2:
-        st.info("Butuh minimal dua tahun data untuk perbandingan.")
+        st.info("Perlu minimal dua tahun data untuk membandingkan.")
     else:
         b1, b2 = st.columns(2)
         ta = b1.selectbox(
@@ -1026,7 +1006,7 @@ with tab_banding:
             index=len(tahun_tersedia) - 2
         )
         tb = b2.selectbox(
-            "Tahun B (target)", tahun_tersedia,
+            "Tahun B (yang dilihat)", tahun_tersedia,
             index=len(tahun_tersedia) - 1
         )
 
@@ -1060,8 +1040,8 @@ with tab_banding:
                 delta_color="off"
             )
             st.caption(
-                f"Total dihitung hanya dari {len(ok)} bulan yang tersedia "
-                "di kedua tahun agar perbandingannya adil."
+                f"Total hanya dihitung dari {len(ok)} bulan yang ada di kedua "
+                "tahun, supaya perbandingannya adil."
             )
 
             fig_cmp = go.Figure()
@@ -1088,7 +1068,7 @@ with tab_banding:
                 textposition="outside"
             ))
             fig_sel.update_layout(
-                title=f"Selisih per bulan ({tb} − {ta})",
+                title=f"Selisih per bulan ({tb} dikurangi {ta})",
                 yaxis_title="Selisih Berita"
             )
             tampil(fig_sel)
@@ -1112,7 +1092,7 @@ with tab_banding:
 # TAB 4: KATEGORI
 # =========================
 with tab_kategori:
-    st.subheader("🚨 Pemberitaan Berdasarkan Kategori")
+    st.subheader("Berita Berdasarkan Kategori")
 
     tampilan_kat = st.radio(
         "Tampilan", ["Batang + Donut", "Treemap"], horizontal=True
@@ -1174,7 +1154,7 @@ with tab_kategori:
 # TAB 5: WILAYAH & PETA
 # =========================
 with tab_wilayah:
-    st.subheader("🗺️ Peta Sebaran Pemberitaan per Provinsi")
+    st.subheader("Peta Berita per Provinsi")
 
     df_peta = df_lokasi.copy()
     df_peta["provinsi_baku"] = df_peta["provinsi"].apply(cocokkan_provinsi)
@@ -1193,8 +1173,8 @@ with tab_wilayah:
 
     if df_peta.empty:
         st.warning(
-            "Nama provinsi pada data tidak ada yang cocok dengan daftar "
-            "koordinat, sehingga peta tidak bisa ditampilkan."
+            "Nama provinsi di data tidak ada yang cocok dengan daftar "
+            "koordinat, jadi peta belum bisa ditampilkan."
         )
     else:
         p1, p2, p3, p4 = st.columns(4)
@@ -1242,13 +1222,10 @@ with tab_wilayah:
         )
         sepi = int(len(KOORDINAT_PROVINSI) - len(df_peta))
         teks_peta = (
-            f"Lingkaran terbesar dan paling pekat warnanya menunjukkan "
-            f"provinsi dengan pemberitaan terbanyak: {daftar_top3}. "
+            f"Lingkaran paling besar dan paling merah ada di {daftar_top3}. "
         )
         if sepi > 0:
-            teks_peta += (
-                f"Ada {sepi} provinsi yang tidak muncul di data sama sekali."
-            )
+            teks_peta += f"Ada {sepi} provinsi yang sama sekali tidak muncul di data."
         kotak_interpretasi(teks_peta)
 
         # Kartu detail provinsi
@@ -1259,7 +1236,7 @@ with tab_wilayah:
                 .index[urut_peta.reset_index(drop=True)["provinsi_baku"] == sorot][0]
             ) + 1
             with st.container(border=True):
-                st.markdown(f"### 🔎 Detail: {sorot}")
+                st.markdown(f"### 🔎 {sorot}")
                 d1, d2, d3 = st.columns(3)
                 d1.metric("Jumlah Berita", angka(baris["total_berita"]))
                 d2.metric("Peringkat", f"#{peringkat} dari {len(urut_peta)}")
@@ -1271,7 +1248,7 @@ with tab_wilayah:
                     df_kabupaten["provinsi_baku"] == sorot
                 ].nlargest(5, "total_berita")
                 if kab_prov.empty:
-                    st.caption("Data kabupaten/kota provinsi ini tidak tersedia.")
+                    st.caption("Data kabupaten/kota untuk provinsi ini tidak ada.")
                 else:
                     fig_det = px.bar(
                         kab_prov.sort_values("total_berita"),
@@ -1292,12 +1269,12 @@ with tab_wilayah:
 
     if not tidak_cocok.empty:
         st.caption(
-            "Nama provinsi yang tidak terpetakan (tidak dikenali): "
+            "Nama provinsi yang tidak dikenali dan tidak masuk peta: "
             + ", ".join(tidak_cocok["provinsi"].astype(str).unique()[:10])
         )
 
     st.divider()
-    st.subheader("📍 Pemberitaan Berdasarkan Provinsi")
+    st.subheader("Berita Berdasarkan Provinsi")
 
     top_n_provinsi = st.slider(
         "Jumlah provinsi yang ditampilkan",
@@ -1321,14 +1298,14 @@ with tab_wilayah:
     tampil(fig_provinsi)
     kotak_interpretasi(interpretasi_provinsi(df_lokasi, top_n_provinsi))
 
-    st.markdown("#### Konsentrasi Pemberitaan Provinsi (Pareto)")
+    st.markdown("#### Seberapa Terpusat Beritanya? (Pareto)")
     tampil(grafik_pareto(df_lokasi, "provinsi"))
     kotak_interpretasi(
         interpretasi_pareto(df_lokasi, "provinsi", len(df_lokasi))
     )
 
     st.divider()
-    st.subheader("🏙️ Pemberitaan Berdasarkan Kabupaten/Kota")
+    st.subheader("Berita Berdasarkan Kabupaten/Kota")
 
     pilih_provinsi = st.selectbox(
         "Pilih Provinsi",
@@ -1373,7 +1350,7 @@ with tab_wilayah:
     tampil(fig_kabupaten)
     kotak_interpretasi(interpretasi_kabupaten(data_kabupaten, pilih_provinsi))
 
-    st.markdown("#### Proporsi Provinsi → Kabupaten/Kota")
+    st.markdown("#### Provinsi dan Kabupaten/Kota")
 
     jenis_hirarki = st.radio(
         "Bentuk visual", ["Treemap", "Sunburst"], horizontal=True
@@ -1400,7 +1377,7 @@ with tab_wilayah:
     tampil(fig_tree, 560)
     st.caption(
         "Menampilkan 100 kabupaten/kota dengan berita terbanyak. "
-        "Klik sebuah blok untuk zoom ke dalamnya."
+        "Klik salah satu blok untuk memperbesar."
     )
 
     st.markdown("#### 🔍 Cari Kabupaten/Kota")
@@ -1426,7 +1403,7 @@ with tab_wilayah:
 # TAB 6: MEDIA
 # =========================
 with tab_media:
-    st.subheader("📰 Media dengan Pemberitaan Terbanyak")
+    st.subheader("Media dengan Berita Terbanyak")
 
     top_n_media = st.slider("Jumlah media yang ditampilkan", 5, 30, 10)
     top_media = df_media.nlargest(top_n_media, "total_berita")
@@ -1460,7 +1437,7 @@ with tab_media:
 
     kotak_interpretasi(interpretasi_media(df_media))
 
-    st.markdown("#### Konsentrasi Media (Pareto)")
+    st.markdown("#### Seberapa Terpusat Beritanya? (Pareto)")
     tampil(grafik_pareto(df_media, "media"))
     kotak_interpretasi(
         interpretasi_pareto(df_media, "media", angka(len(df_media)))
@@ -1476,12 +1453,12 @@ with tab_media:
             )
         ]
     tabel_progres(tabel_media.head(200))
-    st.caption("Tabel menampilkan maksimal 200 baris teratas hasil pencarian.")
+    st.caption("Tabel menampilkan maksimal 200 baris teratas.")
 
 st.divider()
 
 st.caption(
-    "Sumber: Dataset berita kriminalitas lokal Indonesia 2022–2026. "
-    "Jumlah berita menunjukkan intensitas pemberitaan, bukan jumlah "
-    "kejadian kriminalitas sebenarnya."
+    "Sumber: dataset berita kriminalitas lokal Indonesia 2022–2026. "
+    "Angka di dashboard ini adalah jumlah berita, bukan jumlah kejadian "
+    "kriminalitas yang sebenarnya."
 )
